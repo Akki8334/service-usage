@@ -23,10 +23,16 @@ npm run build
 ## Architecture
 
 - `server/index.js` exposes the REST API and validates date and service query parameters.
+- `server/api-handler.js` shares the REST responses between Express and Vercel Functions.
+- `api/` contains Vercel function entry points for every `/api/*` endpoint; `vercel.json` bundles the source dataset with those functions.
 - `server/utils/usage.js` owns normalization, deterministic cleaning, filtering, aggregation, status thresholds, chart series, and insight calculations.
 - `server/data/service-usage.json` is the original dataset copied into the backend data directory.
 - `client/src/App.jsx` provides the responsive dashboard and fetches all displayed figures from the API.
 - `tests/usage.test.js` tests cleaning and aggregation rules with Vitest.
+
+## Vercel deployment
+
+The repository includes explicit serverless function entry points under `api/`, so the dashboard API deploys alongside the Vite frontend. The functions load the unchanged JSON dataset from `server/data/service-usage.json`, which is included through `vercel.json`.
 
 ## API
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { aggregate, cleanRecords, normalizeService } from '../server/utils/usage.js';
+import { handleApiRequest } from '../server/api-handler.js';
+
+function callApi(endpoint, { method = 'GET', url = `/api/${endpoint}` } = {}) {
+  const response = { headers: {}, setHeader(key, value) { this.headers[key] = value; }, end(body) { this.body = JSON.parse(body); } };
+  handleApiRequest(endpoint, { method, url }, response);
+  return response;
+}
 
 describe('service usage cleaning and aggregation', () => {
   it('normalizes service names consistently', () => {
@@ -36,5 +43,19 @@ describe('service usage cleaning and aggregation', () => {
     expect(totals.errorRate).toBeCloseTo(2.75);
     expect(totals.averageP95).toBe(100);
     expect(totals.averageDailyRequests).toBe(200);
+  });
+
+  it('serves every dashboard endpoint from the shared Vercel handler', () => {
+    expect(callApi('health').body.status).toBe('ok');
+    expect(callApi('services').body.services).toHaveLength(8);
+    expect(callApi('usage', { url: '/api/usage?service=search&startDate=2026-10-01&endDate=2026-10-02' }).body.records).toHaveLength(2);
+    expect(callApi('summary').body.totalRequests).toBeGreaterThan(0);
+    expect(callApi('insights').body.insights.length).toBeGreaterThan(0);
+    expect(callApi('series').body.daily).toHaveLength(30);
+  });
+
+  it('validates Vercel API methods and date filters', () => {
+    expect(callApi('summary', { method: 'POST' }).statusCode).toBe(405);
+    expect(callApi('summary', { url: '/api/summary?startDate=not-a-date' }).statusCode).toBe(400);
   });
 });
