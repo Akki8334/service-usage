@@ -10,8 +10,33 @@ const dateLabel = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-US', {
 
 async function request(url) {
   const response = await fetch(url);
-  if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.error || `HTTP ${response.status} ${response.statusText} at ${new URL(url, window.location.href).pathname}`); }
+  if (!response.ok) { const body = await response.json().catch(() => ({})); const error = new Error(body.error || `HTTP ${response.status} ${response.statusText} at ${new URL(url, window.location.href).pathname}`); error.status = response.status; throw error; }
   return response.json();
+}
+
+function seriesFromUsage(records) {
+  const days = new Map();
+  const groups = new Map();
+  for (const record of records) {
+    if (!days.has(record.date)) days.set(record.date, { date: record.date, requests: 0, errors: 0 });
+    const day = days.get(record.date); day.requests += record.requests; day.errors += record.errors;
+    if (!groups.has(record.service)) groups.set(record.service, []);
+    groups.get(record.service).push(record);
+  }
+  const daily = [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((day) => ({ ...day, errorRate: day.requests ? day.errors / day.requests * 100 : 0 }));
+  const services = [...groups.entries()].map(([service, rows]) => {
+    const totalRequests = rows.reduce((sum, row) => sum + row.requests, 0);
+    const totalErrors = rows.reduce((sum, row) => sum + row.errors, 0);
+    const totalCost = rows.reduce((sum, row) => sum + (row.cost_usd >= 0 ? row.cost_usd : 0), 0);
+    const latencies = rows.filter((row) => Number.isFinite(row.p95_ms));
+    const averageP95 = latencies.length ? latencies.reduce((sum, row) => sum + row.p95_ms, 0) / latencies.length : null;
+    const errorRate = totalRequests ? totalErrors / totalRequests * 100 : 0;
+    let status = 'Healthy';
+    if (errorRate >= 2 || (averageP95 ?? 0) >= 1000) status = 'Critical';
+    else if (errorRate >= 1 || (averageP95 ?? 0) >= 500) status = 'Warning';
+    return { service, region: rows[0]?.region ?? '—', totalRequests, totalErrors, errorRate, totalCost, averageDailyRequests: totalRequests / new Set(rows.map((row) => row.date)).size, averageP95, activeServices: 1, status };
+  });
+  return { daily, services };
 }
 
 function Card({ title, children, action, className = '', id }) { return <section id={id} className={`card ${className}`}><div className="card-head"><h2>{title}</h2>{action}</div>{children}</section>; }
@@ -45,8 +70,8 @@ export default function App() {
   useEffect(() => { request(`${API}/services`).then((x) => setServices(x.services)).catch((e) => setError(e.message)); }, []);
   useEffect(() => {
     let live = true; setLoading(true); setError('');
-    Promise.all([request(`${API}/summary?${query}`), request(`${API}/usage?${query}`), request(`${API}/series?${query}`), request(`${API}/insights?${query}`)])
-      .then(([summary, usage, series, insightData]) => { if (live) setData({ summary, usage, series, insights: insightData.insights }); })
+    Promise.all([request(`${API}/summary?${query}`), request(`${API}/usage?${query}`), request(`${API}/series?${query}`).catch((e) => { if (e.status === 404) return null; throw e; }), request(`${API}/insights?${query}`)])
+      .then(([summary, usage, apiSeries, insightData]) => { if (live) setData({ summary, usage, series: apiSeries ?? seriesFromUsage(usage.records), insights: insightData.insights }); })
       .catch((e) => { if (live) setError(e.message); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [query, refreshKey]);
